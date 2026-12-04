@@ -12,6 +12,7 @@ Exec=--config /etc/netbird/config.yaml
 Network=netbird.network
 IP=172.99.0.5
 PublishPort=3478:3478/udp
+AddHost=auth.gormantech.com:172.99.0.2
 Volume=netbird-data.volume:/var/lib/netbird:idmap
 Volume=/srv/quadlet/netbird/config.yaml:/etc/netbird/config.yaml:ro,Z
 
