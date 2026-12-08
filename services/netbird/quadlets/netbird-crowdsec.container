@@ -3,7 +3,7 @@ Description=CrowdSec local API for NetBird proxy and Traefik
 
 [Container]
 ContainerName=netbird-crowdsec
-Image=docker.io/crowdsecurity/crowdsec:v1.8.2
+Image=docker.io/crowdsecurity/crowdsec:v1.8.3
 Notify=healthy
 UserNS=auto
 Network=netbird.network
