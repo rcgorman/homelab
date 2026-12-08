@@ -3,7 +3,7 @@ Description=Homebridge
 
 [Container]
 ContainerName=homebridge
-Image=docker.io/homebridge/homebridge:2026-12-04
+Image=docker.io/homebridge/homebridge:2026-12-03
 Network=host
 UserNS=auto
 Environment=TZ=America/New_York
