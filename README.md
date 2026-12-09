@@ -56,3 +56,34 @@ Pass `--vault-id homelab@prompt` to Keycloak commands too. Ansible loads the sha
 Homebridge, Immich, and OpenCloud Quadlets live under `services/` and have separate `deploy-*.yml` playbooks targeting `apps01.internal.gormantech.com`. Use the same inventory and Vault ID when checking or deploying each playbook.
 
 Immich and OpenCloud need their existing Podman secret values in Vault. Preserve their application data separately; OpenCloud's `opencloud_config` volume and `/mnt/opencloud/data` must be backed up and restored together.
+
+### Collabora Online for OpenCloud
+
+`deploy-opencloud.yml` also installs Collabora Online on `apps01` and enables OpenCloud's built-in collaboration service. The editor uses `https://collabora.gormantech.com`; OpenCloud serves WOPI through its existing `https://cloud.gormantech.com/wopi` and `/collaboration` routes. No separate WOPI container or hostname is needed.
+
+Before deploying, add a `collabora.gormantech.com` domain with TLS in **Services → Caddy Web Server → Reverse Proxy → Domains** on OPNsense. Point its handler/upstream at `http://apps01.internal.gormantech.com:9980`. Add DNS for that name and permit OPNsense to reach port 9980 on `apps01`. Caddy passes WebSocket upgrades through `reverse_proxy` by default. Keep the existing `cloud.gormantech.com` route forwarding all paths to OpenCloud on port 9200. Both containers must resolve and reach their public HTTPS names.
+
+After deploying, check `https://collabora.gormantech.com/hosting/discovery` and then open, edit, save, and reopen a disposable document in OpenCloud. The Collabora CODE image is intended for small deployments; review its limits before using it for a larger group. The playbook generates `/srv/quadlet/opencloud/proof_key` once and mounts it into Collabora so WOPI requests carry proof headers. Back up this key with the OpenCloud configuration and keep it across Collabora restarts; changing it can interrupt editing until OpenCloud refreshes the key from Collabora discovery.
+
+`services/opencloud/files/app-registry.yaml` enables ODT, ODS, ODP, DOCX, XLSX, and PPTX in OpenCloud's **New** menu, with Collabora as the default editor. The playbook mounts this file over the generated app registry configuration without deleting the copy in the `opencloud_config` volume. Review any existing custom MIME type entries before deploying, since the managed list takes their place.
+
+The Collabora Quadlet reads fonts installed on `apps01` under `/usr/share/fonts` and mounts them into both the container font path and its document jail. It also mounts `/srv/quadlet/opencloud/fonts` for additional `.ttf` or `.otf` files without a host package. Restart `collabora.service` after adding fonts.
+
+For **RHEL 10**, adapt the [OPSWAT Microsoft Core Fonts guide](https://www.opswat.com/docs/mdcore/knowledge-base/how-to-install-msttcore-fonts-on-linux-systems-) as follows. Its `--nodeps` workaround is for RHEL 9; RHEL 10 includes `xorg-x11-font-utils` in AppStream. `cabextract` comes from EPEL 10. Run these commands on `apps01` after reviewing the [installer project](https://mscorefonts2.sourceforge.net/) and Microsoft's font license:
+
+```bash
+sudo dnf install curl fontconfig xorg-x11-font-utils
+sudo subscription-manager repos --enable "codeready-builder-for-rhel-10-$(uname -m)-rpms"
+sudo dnf install https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
+sudo dnf install cabextract
+curl --fail --location --output /tmp/msttcore-fonts-installer-2.6-1.noarch.rpm \
+  https://downloads.sourceforge.net/project/mscorefonts2/rpms/msttcore-fonts-installer-2.6-1.noarch.rpm
+rpm -qpi /tmp/msttcore-fonts-installer-2.6-1.noarch.rpm
+rpm -qp --scripts /tmp/msttcore-fonts-installer-2.6-1.noarch.rpm
+sudo dnf install /tmp/msttcore-fonts-installer-2.6-1.noarch.rpm
+sudo fc-cache -f
+fc-match -f '%{family}: %{file}\n' Arial
+sudo systemctl restart collabora.service
+```
+
+Check that `fc-match` points to an Arial file from the installed package, rather than a substitute. The SourceForge RPM is a third-party installer that downloads the classic Microsoft Core Fonts; it does not provide newer Office fonts such as Calibri or Aptos. If DNF rejects the old RPM or a required package is unavailable for the host's RHEL 10 minor release, stop and inspect the package/repository error instead of bypassing dependency or signature checks. No font package or license acceptance is automated by the playbook.

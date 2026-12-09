@@ -5,6 +5,7 @@
   gather_facts: false
   vars:
     opencloud_source: "{{ playbook_dir }}/../../services/opencloud/quadlets"
+    opencloud_files: "{{ playbook_dir }}/../../services/opencloud/files"
     opencloud_quadlet_dir: /etc/containers/systemd
 
   pre_tasks:
@@ -43,6 +44,63 @@
         state: directory
         mode: "0755"
 
+    - name: Create OpenCloud configuration file directory
+      ansible.builtin.file:
+        path: /srv/quadlet/opencloud
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create Collabora font directory
+      ansible.builtin.file:
+        path: /srv/quadlet/opencloud/fonts
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Generate persistent Collabora WOPI proof key
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - genrsa
+          - -traditional
+          - -out
+          - /srv/quadlet/opencloud/proof_key
+          - "4096"
+        creates: /srv/quadlet/opencloud/proof_key
+      when: not ansible_check_mode
+      no_log: true
+      notify: Restart Collabora
+
+    - name: Set Collabora WOPI proof key permissions
+      ansible.builtin.file:
+        path: /srv/quadlet/opencloud/proof_key
+        owner: "1001"
+        group: "1001"
+        mode: "0400"
+      when: not ansible_check_mode
+      notify: Restart Collabora
+
+    - name: Install Office MIME type creation settings
+      ansible.builtin.copy:
+        src: "{{ opencloud_files }}/app-registry.yaml"
+        dest: /srv/quadlet/opencloud/app-registry.yaml
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart OpenCloud
+
+    - name: Install Collabora CSP additions
+      ansible.builtin.copy:
+        src: "{{ opencloud_files }}/collabora-csp.yaml"
+        dest: /srv/quadlet/opencloud/collabora-csp.yaml
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart OpenCloud
+
     - name: Install OpenCloud network Quadlet
       ansible.builtin.copy:
         src: "{{ opencloud_source }}/opencloud.network"
@@ -65,6 +123,17 @@
         - Reload systemd
         - Restart OpenCloud
 
+    - name: Install Collabora container Quadlet
+      ansible.builtin.copy:
+        src: "{{ opencloud_source }}/collabora.container"
+        dest: "{{ opencloud_quadlet_dir }}/collabora.container"
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart Collabora
+
     - name: Install OpenCloud container Quadlet
       ansible.builtin.copy:
         src: "{{ opencloud_source }}/opencloud.container"
@@ -85,6 +154,23 @@
         state: started
       when: not ansible_check_mode
 
+    - name: Start Collabora service
+      ansible.builtin.systemd_service:
+        name: collabora.service
+        state: started
+      when: not ansible_check_mode
+
+    - name: Verify Collabora WOPI discovery
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9980/hosting/discovery
+        status_code: 200
+        return_content: false
+      register: collabora_discovery
+      until: collabora_discovery.status == 200
+      retries: 30
+      delay: 5
+      when: not ansible_check_mode
+
     - name: Collect service states
       ansible.builtin.service_facts:
       when: not ansible_check_mode
@@ -95,10 +181,22 @@
           - ansible_facts.services['opencloud.service'].state == 'running'
       when: not ansible_check_mode
 
+    - name: Verify Collabora is active
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['collabora.service'].state == 'running'
+      when: not ansible_check_mode
+
   handlers:
     - name: Reload systemd
       ansible.builtin.systemd_service:
         daemon_reload: true
+      when: not ansible_check_mode
+
+    - name: Restart Collabora
+      ansible.builtin.systemd_service:
+        name: collabora.service
+        state: restarted
       when: not ansible_check_mode
 
     - name: Restart OpenCloud

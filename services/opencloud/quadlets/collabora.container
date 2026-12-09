@@ -1,0 +1,24 @@
+[Unit]
+Description=Collabora Online for OpenCloud
+
+[Container]
+ContainerName=collabora
+Image=docker.io/collabora/code:26.04.6.2.1
+Network=opencloud.network
+DNS=10.6.13.1
+PublishPort=9980:9980
+Environment=aliasgroup1=https://cloud.gormantech.com
+Environment="extra_params=--o:ssl.enable=false --o:ssl.termination=true --o:ssl.ssl_verification=true --o:server_name=collabora.gormantech.com --o:net.frame_ancestors=cloud.gormantech.com --o:welcome.enable=false"
+Volume=/usr/share/fonts:/usr/share/fonts/truetype/host:ro
+Volume=/usr/share/fonts:/opt/cool/systemplate/usr/share/fonts/truetype/host:ro
+Volume=/srv/quadlet/opencloud/fonts:/usr/share/fonts/truetype/more:ro,Z
+Volume=/srv/quadlet/opencloud/fonts:/opt/cool/systemplate/usr/share/fonts/truetype/more:ro,Z
+Volume=/srv/quadlet/opencloud/proof_key:/etc/coolwsd/proof_key:ro,Z
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

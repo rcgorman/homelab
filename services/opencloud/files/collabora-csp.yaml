@@ -1,0 +1,7 @@
+directives:
+  connect-src:
+    - 'https://collabora.gormantech.com/'
+  frame-src:
+    - 'https://collabora.gormantech.com/'
+  img-src:
+    - 'https://collabora.gormantech.com/'
