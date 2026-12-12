@@ -5,7 +5,7 @@ After=netbird-server.service netbird-crowdsec.service
 
 [Container]
 ContainerName=netbird-proxy
-Image=docker.io/netbirdio/reverse-proxy:0.85.0
+Image=docker.io/netbirdio/reverse-proxy:0.85.1
 UserNS=auto
 Network=netbird.network
 IP=172.99.0.6
