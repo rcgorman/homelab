@@ -7,6 +7,8 @@ After=netbird-traefik.service
 ContainerName=netbird-server
 Image=docker.io/netbirdio/netbird-server:0.85.1
 UserNS=auto
+Environment=NB_MCP_ENABLED=true
+Environment=NB_MCP_TOOLS=list_peers,get_peer,list_groups,get_group,list_policies,get_policy,list_networks,get_network,list_audit_events
 Entrypoint=/go/bin/netbird-server
 Exec=--config /etc/netbird/config.yaml
 Network=netbird.network
