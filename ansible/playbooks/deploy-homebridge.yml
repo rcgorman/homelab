@@ -1,6 +1,6 @@
 ---
 - name: Deploy Homebridge Quadlet
-  hosts: apps01.internal.gormantech.com
+  hosts: home-apps01.internal.gormantech.com
   become: true
   gather_facts: false
   vars:

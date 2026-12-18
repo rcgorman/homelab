@@ -1,0 +1,92 @@
+---
+- name: Configure local SSH and sudo accounts
+  hosts: all
+  become: true
+  gather_facts: false
+  serial: 1
+
+  vars:
+    access_accounts:
+      - ryan
+      - ansible
+    access_keys_dir: "{{ playbook_dir }}/../files/keys"
+
+  pre_tasks:
+    - name: Read local account database
+      ansible.builtin.slurp:
+        src: /etc/passwd
+      register: local_passwd
+
+    - name: Check account name resolution
+      ansible.builtin.command: "getent passwd {{ item }}"
+      loop: "{{ access_accounts }}"
+      register: resolved_accounts
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Refuse to shadow a directory account with a local account
+      ansible.builtin.assert:
+        that:
+          - item.rc != 0 or (local_passwd.content | b64decode).splitlines() | select('match', '^' ~ item.item ~ ':') | list | length > 0
+        fail_msg: "{{ item.item }} resolves through NSS but is absent from /etc/passwd. Remove the old directory identity before creating this local account."
+      loop: "{{ resolved_accounts.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+  tasks:
+    - name: Create local primary groups
+      ansible.builtin.group:
+        name: "{{ item }}"
+        state: present
+      loop: "{{ access_accounts }}"
+
+    - name: Create ryan account with password-based sudo
+      ansible.builtin.user:
+        name: ryan
+        group: ryan
+        groups: wheel
+        append: true
+        shell: /bin/bash
+        create_home: true
+        state: present
+
+    - name: Create ansible automation account
+      ansible.builtin.user:
+        name: ansible
+        group: ansible
+        shell: /bin/bash
+        create_home: true
+        password_lock: true
+        state: present
+
+    - name: Create SSH directories
+      ansible.builtin.file:
+        path: "/home/{{ item }}/.ssh"
+        state: directory
+        owner: "{{ item }}"
+        group: "{{ item }}"
+        mode: "0700"
+      loop: "{{ access_accounts }}"
+
+    - name: Install public keys without removing existing keys
+      ansible.builtin.lineinfile:
+        path: "/home/{{ item }}/.ssh/authorized_keys"
+        line: "{{ lookup('file', access_keys_dir ~ '/' ~ item ~ '.pub') }}"
+        create: true
+        owner: "{{ item }}"
+        group: "{{ item }}"
+        mode: "0600"
+        state: present
+      loop: "{{ access_accounts }}"
+
+    - name: Configure sudo for Ryan and Ansible
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/90-homelab-access
+        owner: root
+        group: root
+        mode: "0440"
+        content: |
+          ryan ALL=(ALL) PASSWD: ALL
+          ansible ALL=(ALL) NOPASSWD: ALL
+        validate: /usr/sbin/visudo -cf %s

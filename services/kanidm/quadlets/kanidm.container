@@ -1,0 +1,18 @@
+[Unit]
+Description=Kanidm identity provider
+RequiresMountsFor=/opt/quadlet/kanidm
+
+[Container]
+ContainerName=kanidm
+Image=docker.io/kanidm/server:1.12.4
+UserNS=auto
+PublishPort=8443:8443
+Volume=/opt/quadlet/kanidm:/data:Z,U
+Environment=TZ=America/New_York
+
+[Service]
+Restart=always
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

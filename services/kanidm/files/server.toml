@@ -1,0 +1,15 @@
+version = "2"
+bindaddress = "0.0.0.0:8443"
+db_path = "/data/kanidm.db"
+tls_chain = "/data/chain.pem"
+tls_key = "/data/key.pem"
+domain = "auth.gormantech.com"
+origin = "https://auth.gormantech.com"
+
+# Enable only if RHEL hosts will use Kanidm through SSSD/LDAPS.
+# ldapbindaddress = "0.0.0.0:3636"
+
+[online_backup]
+path = "/data/backups/"
+schedule = "00 22 * * *"
+versions = 7

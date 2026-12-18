@@ -2,7 +2,32 @@
 
 This repo manages the configuration for my RHEL VMs and their Podman Quadlet services. Ansible deploys the files; application data and generated state stay on the hosts and need separate backups.
 
+Rootful Quadlets using `UserNS=auto` require an unused `containers` range in both `/etc/subuid` and `/etc/subgid` on each RHEL VM that runs them. Check existing ranges before allocating IDs. New service data belongs under `/opt/quadlet/<service>`; existing services still using `/srv/quadlet` should have their data copied while stopped before their mounts are changed.
+
 ## RHEL SSH baseline
+
+### Local administrator and automation accounts
+
+`ansible/playbooks/bootstrap-access.yml` creates local `ryan` and `ansible` accounts on `home-auth01`, `home-apps01`, and `oci-edge01`, one host at a time. It installs the public keys from `ansible/files/keys/` without removing other authorized keys. `ryan` is in `wheel` and must enter his local password for sudo; `ansible` uses its SSH key and has passwordless sudo. The playbook does not set Ryan's password or store it in this repository. It stops if either name still resolves only through a directory service, so remove the old FreeIPA identity from NSS first.
+
+Run the bootstrap using an existing administrator login with sudo access. Override the default `ansible` SSH user and key while that account is being created:
+
+```bash
+ansible-playbook -u EXISTING_ADMIN --private-key /path/to/existing-admin-key -K \
+  --vault-id homelab@prompt \
+  ansible/playbooks/bootstrap-access.yml
+```
+
+Omit `-K` if the existing administrator already has passwordless sudo. On each host, set Ryan's local password with `sudo passwd ryan`. Then test both access paths before retiring the existing administrator login:
+
+```bash
+ssh -t -i ~/.ssh/id_ed25519_ryan ryan@home-auth01.internal.gormantech.com 'sudo -v'
+ssh -i ~/.ssh/id_ed25519_ansible ansible@home-auth01.internal.gormantech.com 'sudo -n true'
+```
+
+Repeat the tests for `home-apps01.internal.gormantech.com` and `oci-edge01.internal.gormantech.com`. The `ansible.cfg` default uses the existing Ansible key and account for later playbooks. Ryan's sudo password remains separate from SSH authentication, which the baseline below keeps key only.
+
+### SSH policy
 
 `ansible/playbooks/rhel-baseline.yml` uses the RHEL `redhat.rhel_system_roles.sshd` role to manage `/etc/ssh/sshd_config.d/00-ssh-baseline.conf` on each host, one at a time. It disables password and keyboard-interactive authentication, direct root login, and X11 forwarding. The role validates the configuration and reloads SSH. Install the `rhel-system-roles` RPM on a RHEL host and copy its `redhat/rhel_system_roles` collection from `/usr/share/ansible/collections/ansible_collections/` into the same path under `~/.ansible/collections/ansible_collections/` on the controller. Then run:
 

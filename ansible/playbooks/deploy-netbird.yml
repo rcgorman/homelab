@@ -1,6 +1,6 @@
 ---
 - name: Deploy NetBird Quadlet stack
-  hosts: edge01.internal.gormantech.com
+  hosts: oci-edge01.internal.gormantech.com
   become: true
   gather_facts: false
   vars:
