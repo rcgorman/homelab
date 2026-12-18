@@ -3,7 +3,7 @@ Description=Collabora Online for OpenCloud
 
 [Container]
 ContainerName=collabora
-Image=docker.io/collabora/code:26.04.6.2.1
+Image=docker.io/collabora/code:26.04.7.1.1
 Network=opencloud.network
 DNS=10.6.13.1
 PublishPort=9980:9980
