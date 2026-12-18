@@ -60,25 +60,36 @@
         password_lock: true
         state: present
 
+    - name: Read account home directories
+      ansible.builtin.command: "getent passwd {{ item }}"
+      loop: "{{ access_accounts }}"
+      register: local_accounts
+      changed_when: false
+      check_mode: false
+
     - name: Create SSH directories
       ansible.builtin.file:
-        path: "/home/{{ item }}/.ssh"
+        path: "{{ item.stdout.split(':')[5] }}/.ssh"
         state: directory
-        owner: "{{ item }}"
-        group: "{{ item }}"
+        owner: "{{ item.item }}"
+        group: "{{ item.item }}"
         mode: "0700"
-      loop: "{{ access_accounts }}"
+      loop: "{{ local_accounts.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
     - name: Install public keys without removing existing keys
       ansible.builtin.lineinfile:
-        path: "/home/{{ item }}/.ssh/authorized_keys"
-        line: "{{ lookup('file', access_keys_dir ~ '/' ~ item ~ '.pub') }}"
+        path: "{{ item.stdout.split(':')[5] }}/.ssh/authorized_keys"
+        line: "{{ lookup('file', access_keys_dir ~ '/' ~ item.item ~ '.pub') }}"
         create: true
-        owner: "{{ item }}"
-        group: "{{ item }}"
+        owner: "{{ item.item }}"
+        group: "{{ item.item }}"
         mode: "0600"
         state: present
-      loop: "{{ access_accounts }}"
+      loop: "{{ local_accounts.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
     - name: Configure sudo for Ryan and Ansible
       ansible.builtin.copy:
