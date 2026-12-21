@@ -1,5 +1,5 @@
 ---
-- name: Deploy Immich Quadlet stack
+- name: Deploy Immich Quadlets
   hosts: home-apps01.internal.gormantech.com
   become: true
   gather_facts: false

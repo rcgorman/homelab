@@ -1,0 +1,5 @@
+[Unit]
+Description=Headscale state volume
+
+[Volume]
+VolumeName=headscale-data

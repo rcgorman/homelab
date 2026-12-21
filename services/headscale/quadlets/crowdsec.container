@@ -1,0 +1,36 @@
+[Unit]
+Description=CrowdSec
+
+[Container]
+ContainerName=crowdsec
+Image=docker.io/crowdsecurity/crowdsec:v1.8.3
+Notify=healthy
+UserNS=auto
+SecurityLabelType=container_logreader_t
+Network=headscale.network
+PublishPort=127.0.0.1:8080:8080/tcp
+Environment="COLLECTIONS=crowdsecurity/traefik crowdsecurity/appsec-virtual-patching crowdsecurity/appsec-generic-rules crowdsecurity/http-dos crowdsecurity/sshd"
+Secret=crowdsec_bouncer_api_key,type=mount,target=bouncer_key_traefik
+Volume=crowdsec-config.volume:/etc/crowdsec:idmap
+Volume=crowdsec-data.volume:/var/lib/crowdsec/data:idmap
+Volume=/opt/quadlet/headscale/crowdsec/acquis.d/appsec.yaml:/etc/crowdsec/acquis.d/appsec.yaml:ro,Z
+Volume=/opt/quadlet/headscale/crowdsec/appsec-configs/geoblock.yaml:/etc/crowdsec/appsec-configs/geoblock.yaml:ro,Z
+Volume=/opt/quadlet/headscale/crowdsec/acquis.d/traefik.yaml:/etc/crowdsec/acquis.d/traefik.yaml:ro,Z
+Volume=/opt/quadlet/headscale/crowdsec/acquis.d/sshd.yaml:/etc/crowdsec/acquis.d/sshd.yaml:ro,Z
+Volume=/opt/quadlet/headscale/crowdsec/simulation.yaml.local:/etc/crowdsec/simulation.yaml.local:ro,Z
+Volume=/var/log:/host/var/log:ro,idmap
+Volume=/opt/quadlet/headscale/traefik-logs:/var/log/traefik:ro,z
+HealthCmd=cscli lapi status >/dev/null 2>&1 && bash -c '</dev/tcp/127.0.0.1/7422'
+HealthInterval=10s
+HealthTimeout=5s
+HealthRetries=15
+HealthStartPeriod=30s
+HealthOnFailure=kill
+
+[Service]
+TimeoutStartSec=5min
+Restart=always
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

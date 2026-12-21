@@ -1,0 +1,20 @@
+[Unit]
+Description=Headplane admin UI for Headscale
+Requires=headscale.service
+After=headscale.service
+
+[Container]
+ContainerName=headplane
+Image=ghcr.io/tale/headplane:0.8.3
+UserNS=auto
+Network=headscale.network
+Volume=headplane-data.volume:/var/lib/headplane:idmap
+Volume=/opt/quadlet/headscale/headplane-config.yaml:/etc/headplane/config.yaml:ro,Z
+Secret=headplane_cookie_secret,type=mount,target=/run/secrets/headplane_cookie_secret
+
+[Service]
+Restart=always
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+[Unit]
+Description=Traefik ACME storage
+
+[Volume]
+VolumeName=traefik-letsencrypt

@@ -1,0 +1,67 @@
+http:
+  routers:
+    kanidm:
+      rule: Host(`auth.gormantech.com`)
+      entryPoints:
+        - websecure
+      middlewares:
+        - crowdsec
+      tls:
+        certResolver: letsencrypt
+      service: kanidm
+
+    headplane:
+      rule: Host(`headscale.gormantech.com`) && (Path(`/admin`) || PathPrefix(`/admin/`))
+      entryPoints:
+        - websecure
+      middlewares:
+        - crowdsec
+      tls:
+        certResolver: letsencrypt
+      service: headplane
+      priority: 100
+
+    headscale:
+      rule: Host(`headscale.gormantech.com`)
+      entryPoints:
+        - websecure
+      middlewares:
+        - crowdsec
+      tls:
+        certResolver: letsencrypt
+      service: headscale
+      priority: 1
+
+  middlewares:
+    crowdsec:
+      plugin:
+        bouncer:
+          enabled: true
+          logLevel: INFO
+          crowdsecMode: stream
+          crowdsecLapiScheme: http
+          crowdsecLapiHost: crowdsec:8080
+          crowdsecLapiKeyFile: /run/secrets/crowdsec_bouncer_api_key
+          crowdsecAppsecEnabled: true
+          crowdsecAppsecHost: crowdsec:7422
+          crowdsecAppsecFailureBlock: true
+          crowdsecAppsecUnreachableBlock: true
+
+  services:
+    kanidm:
+      loadBalancer:
+        serversTransport: kanidm
+        servers:
+          - url: https://10.6.13.12:8443
+    headplane:
+      loadBalancer:
+        servers:
+          - url: http://headplane:3000
+    headscale:
+      loadBalancer:
+        servers:
+          - url: http://headscale:8080
+
+  serversTransports:
+    kanidm:
+      serverName: auth.gormantech.com

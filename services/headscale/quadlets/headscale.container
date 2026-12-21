@@ -1,0 +1,21 @@
+[Unit]
+Description=Headscale coordination and DERP server
+
+[Container]
+ContainerName=headscale
+Image=docker.io/headscale/headscale:0.29.8
+UserNS=auto
+ReadOnly=true
+Tmpfs=/var/run/headscale
+Network=headscale.network
+PublishPort=3478:3478/udp
+Volume=headscale-data.volume:/var/lib/headscale:idmap
+Volume=/opt/quadlet/headscale/config.yaml:/etc/headscale/config.yaml:ro,Z
+Exec=serve
+
+[Service]
+Restart=always
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

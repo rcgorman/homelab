@@ -1,0 +1,8 @@
+[Interface]
+Address = 10.255.251.1/30
+ListenPort = 51820
+PrivateKey = {{ edge01_wireguard_private_key.content | b64decode | trim }}
+
+[Peer]
+PublicKey = {{ vault_home2oci_wireguard_public_key }}
+AllowedIPs = 10.255.251.2/32, 10.6.13.12/32

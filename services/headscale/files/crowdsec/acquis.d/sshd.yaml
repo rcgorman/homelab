@@ -1,0 +1,5 @@
+source: file
+filename: /host/var/log/secure
+poll_without_inotify: true
+labels:
+  type: syslog

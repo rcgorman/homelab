@@ -1,5 +1,5 @@
 ---
-- name: Deploy OpenCloud Quadlet
+- name: Deploy OpenCloud Quadlets
   hosts: home-apps01.internal.gormantech.com
   become: true
   gather_facts: false

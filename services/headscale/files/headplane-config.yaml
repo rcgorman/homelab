@@ -1,0 +1,11 @@
+server:
+  host: 0.0.0.0
+  port: 3000
+  base_url: https://headscale.gormantech.com
+  cookie_secret_path: /run/secrets/headplane_cookie_secret
+  cookie_secure: true
+  data_path: /var/lib/headplane
+
+headscale:
+  url: http://headscale:8080
+  public_url: https://headscale.gormantech.com

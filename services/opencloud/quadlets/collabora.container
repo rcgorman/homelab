@@ -1,5 +1,5 @@
 [Unit]
-Description=Collabora Online for OpenCloud
+Description=Collabora Online
 
 [Container]
 ContainerName=collabora

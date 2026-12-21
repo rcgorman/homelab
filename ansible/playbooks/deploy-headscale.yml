@@ -1,0 +1,440 @@
+---
+- name: Deploy Headscale Quadlets
+  hosts: oci-edge01.internal.gormantech.com
+  become: true
+  gather_facts: false
+  vars:
+    service_source: "{{ playbook_dir }}/../../services/headscale"
+    service_files: "{{ service_source }}/files"
+    service_quadlets: "{{ service_source }}/quadlets"
+    service_templates: "{{ service_source }}/templates"
+    service_config_dir: /opt/quadlet/headscale
+    quadlet_dir: /etc/containers/systemd
+    firewall_bouncer_version: v0.0.38
+    firewall_bouncer_sha256: 5da2f17c05d042748fbc8eed9b8c3dfaeeac571c81b087a600fa2ba226c2116c
+
+  tasks:
+    - name: Require the CrowdSec bouncer key in Vault
+      ansible.builtin.assert:
+        that: vault_crowdsec_bouncer_api_key is defined
+        fail_msg: The existing Traefik CrowdSec bouncer key is required in Vault.
+      no_log: true
+
+    - name: Confirm Podman is installed
+      ansible.builtin.command: podman --version
+      changed_when: false
+      check_mode: false
+
+    - name: Check for the host SSH log
+      ansible.builtin.stat:
+        path: /var/log/secure
+      register: ssh_log
+
+    - name: Require the host SSH log for CrowdSec acquisition
+      ansible.builtin.assert:
+        that:
+          - ssh_log.stat.exists
+          - ssh_log.stat.isreg
+        fail_msg: Rsyslog must write SSH events to /var/log/secure before CrowdSec can acquire them.
+
+    - name: Create service configuration directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ service_config_dir }}"
+        - "{{ service_config_dir }}/crowdsec"
+        - "{{ service_config_dir }}/crowdsec/acquis.d"
+        - "{{ service_config_dir }}/crowdsec/appsec-configs"
+        - "{{ service_config_dir }}/firewall-bouncer"
+        - "{{ service_config_dir }}/traefik-logs"
+        - /etc/crowdsec/bouncers
+
+    - name: Install Headscale configuration
+      ansible.builtin.copy:
+        src: "{{ service_files }}/config.yaml"
+        dest: "{{ service_config_dir }}/config.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+      register: headscale_config
+
+    - name: Install Headplane configuration
+      ansible.builtin.copy:
+        src: "{{ service_files }}/headplane-config.yaml"
+        dest: "{{ service_config_dir }}/headplane-config.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+      register: headplane_config
+
+    - name: Install Traefik dynamic configuration
+      ansible.builtin.copy:
+        src: "{{ service_files }}/traefik-dynamic.yaml"
+        dest: "{{ service_config_dir }}/traefik-dynamic.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+      register: traefik_config
+
+    - name: Install CrowdSec acquisition configuration
+      ansible.builtin.copy:
+        src: "{{ service_files }}/crowdsec/acquis.d/{{ item }}"
+        dest: "{{ service_config_dir }}/crowdsec/acquis.d/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - appsec.yaml
+        - traefik.yaml
+        - sshd.yaml
+      register: crowdsec_acquisition
+
+    - name: Install CrowdSec simulation configuration
+      ansible.builtin.copy:
+        src: "{{ service_files }}/crowdsec/simulation.yaml.local"
+        dest: "{{ service_config_dir }}/crowdsec/simulation.yaml.local"
+        owner: root
+        group: root
+        mode: "0644"
+      register: crowdsec_simulation
+
+    - name: Remove retired SSH syslog forwarding configuration
+      ansible.builtin.file:
+        path: /etc/rsyslog.d/50-crowdsec-sshd.conf
+        state: absent
+      register: retired_ssh_forwarding
+
+    - name: Install CrowdSec country blocking configuration
+      ansible.builtin.copy:
+        src: "{{ service_files }}/crowdsec/appsec-configs/geoblock.yaml"
+        dest: "{{ service_config_dir }}/crowdsec/appsec-configs/geoblock.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+      register: crowdsec_geoblock
+
+    - name: Generate a Headplane session secret for initial deployment
+      ansible.builtin.command: openssl rand -hex 16
+      register: headplane_cookie_secret
+      changed_when: false
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Ensure Headplane session secret exists
+      containers.podman.podman_secret:
+        name: headplane_cookie_secret
+        data: "{{ headplane_cookie_secret.stdout }}"
+        state: present
+        skip_existing: true
+      register: headplane_secret
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Ensure Traefik CrowdSec bouncer secret exists
+      containers.podman.podman_secret:
+        name: crowdsec_bouncer_api_key
+        data: "{{ vault_crowdsec_bouncer_api_key }}"
+        state: present
+        skip_existing: true
+      register: bouncer_secret
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Install network and volume Quadlets
+      ansible.builtin.copy:
+        src: "{{ service_quadlets }}/{{ item }}"
+        dest: "{{ quadlet_dir }}/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - headscale.network
+        - headscale-data.volume
+        - headplane-data.volume
+        - crowdsec-config.volume
+        - crowdsec-data.volume
+        - traefik-letsencrypt.volume
+      register: resource_quadlets
+
+    - name: Install Headscale Quadlet
+      ansible.builtin.copy:
+        src: "{{ service_quadlets }}/headscale.container"
+        dest: "{{ quadlet_dir }}/headscale.container"
+        owner: root
+        group: root
+        mode: "0644"
+      register: headscale_quadlet
+
+    - name: Install Headplane Quadlet
+      ansible.builtin.copy:
+        src: "{{ service_quadlets }}/headplane.container"
+        dest: "{{ quadlet_dir }}/headplane.container"
+        owner: root
+        group: root
+        mode: "0644"
+      register: headplane_quadlet
+
+    - name: Install CrowdSec Quadlet
+      ansible.builtin.copy:
+        src: "{{ service_quadlets }}/crowdsec.container"
+        dest: "{{ quadlet_dir }}/crowdsec.container"
+        owner: root
+        group: root
+        mode: "0644"
+      register: crowdsec_quadlet
+
+    - name: Install Traefik Quadlet
+      ansible.builtin.copy:
+        src: "{{ service_quadlets }}/traefik.container"
+        dest: "{{ quadlet_dir }}/traefik.container"
+        owner: root
+        group: root
+        mode: "0644"
+      register: traefik_quadlet
+
+    - name: Install CrowdSec firewall bouncer service
+      ansible.builtin.copy:
+        src: "{{ service_files }}/crowdsec-firewall-bouncer.service"
+        dest: /etc/systemd/system/crowdsec-firewall-bouncer.service
+        owner: root
+        group: root
+        mode: "0644"
+      register: firewall_bouncer_unit
+
+    - name: Validate Headscale configuration
+      ansible.builtin.command:
+        argv:
+          - podman
+          - run
+          - --rm
+          - --security-opt
+          - label=disable
+          - --volume
+          - "{{ service_config_dir }}/config.yaml:/etc/headscale/config.yaml:ro"
+          - docker.io/headscale/headscale:0.29.8
+          - configtest
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Pull service images before service changes
+      ansible.builtin.command: "podman pull {{ item }}"
+      loop:
+        - ghcr.io/tale/headplane:0.8.3
+        - docker.io/library/traefik:v3.8.3
+        - docker.io/crowdsecurity/crowdsec:v1.8.3
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Download pinned CrowdSec firewall bouncer
+      ansible.builtin.get_url:
+        url: "https://github.com/crowdsecurity/cs-firewall-bouncer/releases/download/{{ firewall_bouncer_version }}/crowdsec-firewall-bouncer-linux-arm64.tgz"
+        dest: "{{ service_config_dir }}/firewall-bouncer/crowdsec-firewall-bouncer-linux-arm64.tgz"
+        checksum: "sha256:{{ firewall_bouncer_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+      when: not ansible_check_mode
+
+    - name: Extract CrowdSec firewall bouncer
+      ansible.builtin.unarchive:
+        src: "{{ service_config_dir }}/firewall-bouncer/crowdsec-firewall-bouncer-linux-arm64.tgz"
+        dest: "{{ service_config_dir }}/firewall-bouncer"
+        remote_src: true
+        creates: "{{ service_config_dir }}/firewall-bouncer/crowdsec-firewall-bouncer-{{ firewall_bouncer_version }}/crowdsec-firewall-bouncer"
+      when: not ansible_check_mode
+
+    - name: Install CrowdSec firewall bouncer binary
+      ansible.builtin.copy:
+        src: "{{ service_config_dir }}/firewall-bouncer/crowdsec-firewall-bouncer-{{ firewall_bouncer_version }}/crowdsec-firewall-bouncer"
+        dest: /usr/local/bin/crowdsec-firewall-bouncer
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      register: firewall_bouncer_binary
+      when: not ansible_check_mode
+
+    - name: Reload systemd Quadlets
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: not ansible_check_mode and (resource_quadlets is changed or headscale_quadlet is changed or headplane_quadlet is changed or crowdsec_quadlet is changed or traefik_quadlet is changed or firewall_bouncer_unit is changed)
+
+    - name: Start or restart Headscale
+      ansible.builtin.systemd_service:
+        name: headscale.service
+        enabled: true
+        state: "{{ 'restarted' if (headscale_config is changed or headscale_quadlet is changed) else 'started' }}"
+      when: not ansible_check_mode
+
+    - name: Start or restart Headplane
+      ansible.builtin.systemd_service:
+        name: headplane.service
+        enabled: true
+        state: "{{ 'restarted' if (headplane_config is changed or headplane_quadlet is changed or headplane_secret is changed) else 'started' }}"
+      when: not ansible_check_mode
+
+    - name: Start or restart CrowdSec
+      ansible.builtin.systemd_service:
+        name: crowdsec.service
+        enabled: true
+        state: "{{ 'restarted' if (crowdsec_acquisition is changed or crowdsec_simulation is changed or crowdsec_geoblock is changed or crowdsec_quadlet is changed or bouncer_secret is changed) else 'started' }}"
+      when: not ansible_check_mode
+
+    - name: Restart rsyslog if the retired forwarder was removed
+      ansible.builtin.systemd_service:
+        name: rsyslog.service
+        state: restarted
+      when: not ansible_check_mode and retired_ssh_forwarding is changed
+
+    - name: Check CrowdSec health
+      ansible.builtin.command: podman exec crowdsec cscli lapi status
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Wait for CrowdSec LAPI on host loopback
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 8080
+        timeout: 60
+      when: not ansible_check_mode
+
+    - name: Check whether the firewall bouncer key exists
+      ansible.builtin.stat:
+        path: /etc/crowdsec/bouncers/firewall-api-key
+      register: firewall_key_file
+      when: not ansible_check_mode
+
+    - name: Read registered CrowdSec bouncers
+      ansible.builtin.command: podman exec crowdsec cscli bouncers list -o json
+      register: registered_bouncers
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Refuse to overwrite an existing firewall bouncer registration
+      ansible.builtin.assert:
+        that: >-
+          firewall_key_file.stat.exists or
+          (registered_bouncers.stdout | from_json | selectattr('name', 'equalto', 'firewall') | list | length == 0)
+        fail_msg: Firewall bouncer is registered but its local key file is missing; recover the key before deploying.
+      when: not ansible_check_mode
+
+    - name: Generate a firewall bouncer key on first deployment
+      ansible.builtin.command: openssl rand -hex 32
+      register: new_firewall_key
+      changed_when: false
+      no_log: true
+      when: not ansible_check_mode and not firewall_key_file.stat.exists
+
+    - name: Store the firewall bouncer key on the host
+      ansible.builtin.copy:
+        content: "{{ new_firewall_key.stdout }}\n"
+        dest: /etc/crowdsec/bouncers/firewall-api-key
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      when: not ansible_check_mode and not firewall_key_file.stat.exists
+
+    - name: Read the firewall bouncer key
+      ansible.builtin.slurp:
+        src: /etc/crowdsec/bouncers/firewall-api-key
+      register: firewall_api_key
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Register the firewall bouncer with CrowdSec
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - crowdsec
+          - cscli
+          - bouncers
+          - add
+          - firewall
+          - --key
+          - "{{ firewall_api_key.content | b64decode | trim }}"
+      register: firewall_bouncer_registration
+      no_log: true
+      when: >-
+        not ansible_check_mode and
+        (registered_bouncers.stdout | from_json | selectattr('name', 'equalto', 'firewall') | list | length == 0)
+
+    - name: Install firewall bouncer configuration
+      ansible.builtin.template:
+        src: "{{ service_templates }}/crowdsec-firewall-bouncer.yaml.j2"
+        dest: /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
+        owner: root
+        group: root
+        mode: "0600"
+      register: firewall_bouncer_config
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Validate firewall bouncer configuration
+      ansible.builtin.command: /usr/local/bin/crowdsec-firewall-bouncer -c /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml -t
+      changed_when: false
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Start or restart Traefik
+      ansible.builtin.systemd_service:
+        name: traefik.service
+        enabled: true
+        state: "{{ 'restarted' if (traefik_config is changed or traefik_quadlet is changed or bouncer_secret is changed) else 'started' }}"
+      register: traefik_service
+      when: not ansible_check_mode
+
+    - name: Verify public Headscale route
+      ansible.builtin.uri:
+        url: https://headscale.gormantech.com/health
+        status_code: 200
+      register: headscale_public_health
+      retries: 12
+      delay: 5
+      until: headscale_public_health is succeeded
+      when: not ansible_check_mode
+
+    - name: Verify protected Headplane route
+      ansible.builtin.uri:
+        url: https://headscale.gormantech.com/admin
+        status_code: [200, 302]
+        follow_redirects: none
+      register: headplane_public_health
+      retries: 12
+      delay: 5
+      until: headplane_public_health is succeeded
+      when: not ansible_check_mode
+
+    - name: Attach CrowdSec acquisition after Traefik creates its access log
+      ansible.builtin.systemd_service:
+        name: crowdsec.service
+        state: restarted
+      when: not ansible_check_mode and traefik_service is changed
+
+    - name: Verify Headplane after CrowdSec acquisition starts
+      ansible.builtin.uri:
+        url: https://headscale.gormantech.com/admin
+        status_code: [200, 302]
+        follow_redirects: none
+      register: headplane_after_acquisition
+      retries: 12
+      delay: 5
+      until: headplane_after_acquisition is succeeded
+      when: not ansible_check_mode and traefik_service is changed
+
+    - name: Check Headscale health
+      ansible.builtin.command: podman exec headscale headscale health
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Start or restart firewall bouncer
+      ansible.builtin.systemd_service:
+        name: crowdsec-firewall-bouncer.service
+        enabled: true
+        state: "{{ 'restarted' if (firewall_bouncer_binary is changed or firewall_bouncer_config is changed or firewall_bouncer_unit is changed or firewall_bouncer_registration is changed) else 'started' }}"
+      when: not ansible_check_mode

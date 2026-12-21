@@ -35,16 +35,25 @@ Repeat the tests for `home-apps01.internal.gormantech.com` and `oci-edge01.inter
 ansible-playbook --vault-id homelab@prompt -i ansible/inventory/hosts.yml ansible/playbooks/rhel-baseline.yml
 ```
 
-## NetBird on edge01
+## Headscale on edge01
 
-The NetBird stack on `edge01.internal.gormantech.com` is the first service managed here. Its playbook has been run successfully and tested by restoring a changed Quadlet and starting stopped containers.
+The limited WireGuard route from edge01 to home Kanidm is documented in `services/home-wireguard/README.md` and deployed separately by `ansible/playbooks/deploy-home-wireguard.yml` after the OPNsense peer is configured. Public `auth.gormantech.com` traffic reaches edge01 Traefik over WireGuard and passes through CrowdSec. OPNsense currently overrides DNS for local clients so they reach its Caddy route; split DNS for Tailscale clients is planned. Caddy remains active. A DNS-only wildcard CNAME can point otherwise unmatched public subdomains at `headscale.gormantech.com`; Traefik serves only hostnames with configured routers.
 
-- `services/netbird/quadlets/` contains the system Quadlets, with image versions pinned in Git.
-- `services/netbird/files/` contains configuration that can be copied as is.
-- `services/netbird/templates/` contains files rendered with secrets from the encrypted `ansible/inventory/group_vars/all/vault.yml`.
-- `ansible/playbooks/deploy-netbird.yml` installs the files, manages the Podman secret, and applies service changes.
+`ansible/playbooks/deploy-headscale.yml` manages Headscale, Headplane, Traefik, and CrowdSec on `oci-edge01.internal.gormantech.com`. All four services live under `services/headscale`; the proxy and security units are named `traefik.service` and `crowdsec.service`. The playbook installs their configuration and Quadlets, applies changes, and checks the public Headscale and Headplane routes.
 
-Keep the Vault password outside the repository. Live configuration files containing credentials, Traefik logs, and Podman volumes do not belong in Git. The dashboard's `AUTH_CLIENT_SECRET` is empty because I haven't setup keycloak in netbird yet.
+`services/headscale/quadlets/` holds the Podman units, `files/` holds configuration copied as is, and `templates/` holds the rendered firewall bouncer configuration.
+
+The service uses `headscale.gormantech.com` and public TCP/443 and UDP/3478 ports. Keep that record DNS-only and pointed at edge01. Tailscale clients should use `https://headscale.gormantech.com` as their Headscale coordination URL. Traefik owns public TCP/443, obtains a certificate with the TLS-ALPN-01 challenge, and forwards Headscale traffic over the private Podman network. Headscale's embedded DERP server shares that HTTPS endpoint, while STUN uses UDP/3478. MagicDNS names use `mesh.gormantech.com`. CrowdSec applies its WAF, IP decisions, and country blocks to both the Headplane `/admin` route and the Headscale coordination and embedded DERP route. The UDP/3478 STUN port does not pass through Traefik or CrowdSec.
+
+At boot, Headscale and CrowdSec can start independently. Headplane starts after Headscale; Traefik starts after Headscale, Headplane, and CrowdSec. Traefik uses weak dependencies so the public Headscale route can stay available if the admin UI or CrowdSec later stops.
+
+The Traefik bouncer uses `vault_crowdsec_bouncer_api_key` from Vault. The playbook stores it as a Podman secret mounted into both CrowdSec and Traefik. CrowdSec reads Traefik access logs and runs AppSec on port 7422 for the entire HTTPS hostname. The starting country block list in `services/headscale/files/crowdsec/appsec-configs/geoblock.yaml` is CN, IR, KP, and RU. Edit that file to change the list, then apply the playbook. GeoIP country matches can be inaccurate; unknown countries are allowed, and clients using foreign VPN exits or roaming in blocked countries will lose access to the HTTPS endpoint. WAF false positives can interrupt Headscale coordination or embedded DERP traffic; inspect CrowdSec alerts and Traefik logs if clients fail to connect after deployment.
+
+CrowdSec also installs `crowdsecurity/http-dos` and `crowdsecurity/sshd`. The four HTTP DoS scenarios start in simulation mode through `services/headscale/files/crowdsec/simulation.yaml.local`: they generate simulated decisions but do not ban clients until their entries are removed from that file and the playbook is applied again. CrowdSec reads `/var/log/secure` from an idmapped, read-only mount of the host's `/var/log` directory. The directory mount follows log rotation; it exposes other host logs read-only to CrowdSec. `SecurityLabelType=container_logreader_t` grants log access without relabeling host files or disabling SELinux separation. The host firewall bouncer uses a separate key stored at `/etc/crowdsec/bouncers/firewall-api-key`, connects to CrowdSec over TCP/8080 bound only to host loopback, and enforces CrowdSec ban decisions with nftables on the host INPUT path for IPv4 and IPv6. SSH bans are active after deployment; the firewall bouncer can also block other host-bound traffic from a banned IP. Traefik continues to enforce CrowdSec decisions for HTTPS traffic forwarded to its container.
+
+After deployment, check `sudo podman exec crowdsec cscli collections list`, `sudo podman exec crowdsec cscli metrics`, `sudo podman exec crowdsec cscli simulation status`, and `sudo systemctl status crowdsec-firewall-bouncer`. Confirm SSH log acquisition is receiving and parsing events before relying on SSH bans. The firewall bouncer's key and configuration are root-readable only; back up the key file with other host secrets.
+
+Headscale's SQLite database, access policy, and generated private keys live in the `headscale-data` Podman volume. Back up the volume before upgrades. Policy mode is `database`: edit the ACL in Headplane or use `sudo podman exec headscale headscale policy get` to export it. The initial policy permits communication among all enrolled nodes; restrict it before enrolling devices you do not trust. New device registration requires approval by the Headscale administrator. Enroll each device with the Tailscale client.
 
 ## Deploy
 
@@ -52,21 +61,36 @@ From the repository root, install the required collection and review the propose
 
 ```bash
 ansible-galaxy collection install -r ansible/requirements.yml
-ansible-playbook --syntax-check -i ansible/inventory/hosts.yml ansible/playbooks/deploy-netbird.yml
-ansible-playbook --check --diff --vault-id homelab@prompt -i ansible/inventory/hosts.yml ansible/playbooks/deploy-netbird.yml
+ansible-playbook --syntax-check -i ansible/inventory/hosts.yml ansible/playbooks/deploy-headscale.yml
+ansible-playbook --check --diff --vault-id homelab@prompt -i ansible/inventory/hosts.yml ansible/playbooks/deploy-headscale.yml
 ```
 
-Confirm the named volumes have a backup, then deploy:
+Back up the Headscale data volume before upgrades, then deploy:
 
 ```bash
-ansible-playbook --vault-id homelab@prompt -i ansible/inventory/hosts.yml ansible/playbooks/deploy-netbird.yml
+ansible-playbook --vault-id homelab@prompt -i ansible/inventory/hosts.yml ansible/playbooks/deploy-headscale.yml
 ```
 
-When deploying NetBird over edge01's public IP, disconnect the NetBird client on the controller first. Restarting the stack can interrupt that connection.
+Verify `https://headscale.gormantech.com/health`, then inspect the `ryan` user created during the initial migration and enroll clients:
+
+```bash
+ssh ansible@oci-edge01.internal.gormantech.com
+sudo podman exec headscale headscale users list
+sudo podman exec headscale headscale nodes list
+```
+
+On a desktop or Linux client run `tailscale up --login-server https://headscale.gormantech.com`, then approve the pending node using the registration command shown by Headscale. On Apple TV, set **Settings → Apps → Tailscale → Alternate coordination server URL** to `https://headscale.gormantech.com` before signing in. [Tailscale's tvOS instructions](https://tailscale.com/docs/how-to/set-up-custom-coordination-server?tab=tvos) describe this setting.
+
+### Headplane admin UI
+
+The Headscale playbook also installs Headplane as a Quadlet. Traefik reaches its port 3000 over the private Podman network and serves it at `https://headscale.gormantech.com/admin`; port 3000 is not published on the host. The playbook stores its session secret in a Podman secret and persists its database in the `headplane-data` volume. This setup manages nodes, auth keys, and the ACL policy through Headscale's API. It does not give Headplane the Podman socket or write access to Headscale's configuration; make DNS and other configuration changes in Git and apply the Headscale playbook.
+
+Open `https://headscale.gormantech.com/admin`. To sign in, create an API key on edge01 with `sudo podman exec headscale headscale apikeys create --expiration 90d` and enter it in Headplane. Keep the key out of Git. Traefik terminates HTTPS; the Headscale and Headplane containers use HTTP only on their private Podman network.
+
+Public hostnames need a Traefik router before edge01 can serve them. The OPNsense Caddy routes remain separate from this playbook.
 
 Renovate finds Quadlet image updates and creates pull requests. Review and merge a change, pull it locally, then run the playbook manually. There is no automatic deployment yet. I may setup a workflow for that once everything is done.
 
-The server's rendered `config.yaml` currently uses the host's existing `0644` mode even though it contains an encryption key. Its permissions should be tightened after confirming the container can still read it.
 
 ## Keycloak on auth01
 

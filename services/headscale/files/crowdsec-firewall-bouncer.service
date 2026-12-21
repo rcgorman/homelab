@@ -1,0 +1,13 @@
+[Unit]
+Description=CrowdSec firewall bouncer
+Wants=crowdsec.service
+After=crowdsec.service network-online.target
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/crowdsec-firewall-bouncer -c /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
+Restart=always
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

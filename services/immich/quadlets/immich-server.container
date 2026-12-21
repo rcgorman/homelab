@@ -1,5 +1,5 @@
 [Unit]
-Description=Immich application server
+Description=Immich server
 Requires=immich-database.service immich-redis.service
 After=immich-database.service immich-redis.service
 Wants=immich-machine-learning.service

@@ -1,0 +1,25 @@
+mode: nftables
+api_url: http://127.0.0.1:8080/
+api_key: "{{ firewall_api_key.content | b64decode | trim }}"
+update_frequency: 10s
+log_mode: stdout
+log_level: info
+disable_ipv6: false
+deny_action: DROP
+supported_decisions_types:
+  - ban
+nftables:
+  ipv4:
+    enabled: true
+    set-only: false
+    table: crowdsec
+    chain: crowdsec-chain
+    priority: -10
+  ipv6:
+    enabled: true
+    set-only: false
+    table: crowdsec6
+    chain: crowdsec6-chain
+    priority: -10
+nftables_hooks:
+  - input

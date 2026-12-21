@@ -1,0 +1,6 @@
+simulation: false
+exclusions:
+  - crowdsecurity/http-dos-bypass-cache
+  - crowdsecurity/http-dos-random-uri
+  - crowdsecurity/http-dos-swithcing-ua
+  - crowdsecurity/http-dos-invalid-http-versions

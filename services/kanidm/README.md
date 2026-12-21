@@ -93,46 +93,31 @@ curl --resolve auth.gormantech.com:8443:10.6.13.12 \
 
 The response should be `true` without a certificate error. Permit OPNsense to reach TCP/8443 on `home-auth01`.
 
-After applying the handler, check `https://auth.gormantech.com/status` and load the login page. If the upstream test succeeds but the public route fails, check the Caddy access and error logs and its generated Caddyfile under **Services → Caddy Web Server → Diagnostics** before changing headers.
+After applying the handler, test the Caddy route from a local client and load the login page. If the upstream test succeeds but the Caddy route fails, check the Caddy access and error logs and its generated Caddyfile under **Services → Caddy Web Server → Diagnostics** before changing headers.
 
-## Move the public route to NetBird Reverse Proxy
+## Public and private routes
 
-Kanidm already serves HTTPS on `home-auth01` (`10.6.13.12:8443`) with a Let's Encrypt certificate for `auth.gormantech.com`. Publish it as a NetBird **TLS (L4) passthrough** service. The browser's TLS connection reaches Kanidm unchanged, so Kanidm presents its own certificate and the configured `origin` stays `https://auth.gormantech.com`. Do not add NetBird SSO in front of the identity provider, and leave the NetBird service's PROXY Protocol option off; Kanidm is not configured to parse PROXY Protocol.
+Keep the OPNsense Caddy route for local clients through the firewall's DNS override. Split DNS for Tailscale clients is still to be configured. The public `auth.gormantech.com` route on edge01 uses Traefik with CrowdSec and forwards through the `home2oci` WireGuard tunnel to `10.6.13.12:8443`. Traefik verifies Kanidm's certificate with SNI `auth.gormantech.com` and forwards the original Host header. Both proxies use the same hostname so Kanidm's configured origin and OIDC issuer stay consistent.
 
-1. Confirm the backend works from a machine on the home network:
+In Cloudflare DNS, a DNS-only `*` CNAME may point to the DNS-only `headscale.gormantech.com` record. This sends otherwise unmatched public subdomains to edge01, but Traefik serves only configured hostnames. An explicit `auth` record takes precedence over the wildcard: update it to edge01 or remove it when ready to use the wildcard. Keep Cloudflare proxying off so Traefik's TLS-ALPN-01 certificate challenge reaches edge01. OPNsense Caddy uses a Cloudflare DNS challenge or wildcard certificate, so its renewal does not depend on public traffic reaching home.
 
-   ```bash
-   curl --resolve auth.gormantech.com:8443:10.6.13.12 \
-     https://auth.gormantech.com:8443/status
-   ```
+Before configuring Tailscale split DNS, test Caddy from a Tailscale client using OPNsense's Tailscale IP `100.64.0.2`:
 
-   The result should be `true` with no TLS error. Keep the current OPNsense Caddy route in place until the NetBird route is ready.
+```bash
+curl -fsS -o /dev/null -w 'HTTP %{http_code}\n' \
+  --resolve auth.gormantech.com:443:100.64.0.2 \
+  https://auth.gormantech.com/status
+```
 
-2. In **NetBird → Networking → Network Routing → Networks → home**, use an existing Host resource for `10.6.13.12/32`, or create one with OPNsense as its routing peer. Ensure the routing peer can reach TCP/8443 on `home-auth01` and that a NetBird policy allows the proxy to reach this resource. The resource must appear in the reverse proxy target picker.
+If the test returns HTTP 200, let OPNsense Unbound listen on the Tailscale interface, configure it to answer `auth.gormantech.com` with `100.64.0.2` for Tailscale clients, and add this Headscale split DNS entry under `dns.nameservers` in `services/headscale/files/config.yaml`:
 
-3. In **Networking → Reverse Proxy → Custom Domains**, register `gormantech.com` on the self-hosted proxy cluster. NetBird verifies `validation.gormantech.com` by CNAME lookup against the selected cluster hostname. Its documented setup uses a DNS-only `*.gormantech.com` CNAME pointing to `netbird.gormantech.com`; existing explicit DNS records take precedence over the wildcard. Verify the custom domain before creating the service. Review the effect on otherwise undefined subdomains before adding the wildcard.
+```yaml
+split:
+  auth.gormantech.com:
+    - 100.64.0.2
+```
 
-4. In **Networking → Reverse Proxy → Services**, create a service with mode **TLS**, subdomain `auth`, base domain `gormantech.com`, and listen port **8443**. The NetBird proxy's main listener is `:8443` inside its container; Traefik publishes it on public TCP/443. Choosing listen port `443` here would create a different, unpublished container listener. Select the `10.6.13.12/32` Host resource as the target and set its target port to **8443**. Leave PROXY Protocol off. TLS mode has no HTTP authentication settings.
-
-5. Before changing DNS, test the new route directly against edge01's public IP while preserving the `auth.gormantech.com` SNI and Host name:
-
-   ```bash
-   curl --resolve auth.gormantech.com:443:EDGE01_PUBLIC_IP \
-     https://auth.gormantech.com/status
-   ```
-
-   After that returns `true` without a TLS error, change the explicit `auth.gormantech.com` DNS record to a DNS-only CNAME targeting `netbird.gormantech.com`. Cloudflare's HTTP proxy must be off so the TLS ClientHello and SNI reach Traefik and the NetBird proxy. Remove any conflicting A/AAAA records for `auth`. Keep the `netbird.gormantech.com` record pointing to edge01's public address.
-
-6. Test the public route:
-
-   ```bash
-   curl -fsS https://auth.gormantech.com/status
-   curl -fsS https://auth.gormantech.com/oauth2/openid/immich/.well-known/openid-configuration
-   ```
-
-   The first result should be `true`, and the second should return Kanidm's OIDC discovery JSON. Then test Immich sign-in and NetBird sign-in in private browser windows. Remove the old OPNsense Caddy route for `auth.gormantech.com` only after these checks succeed.
-
-NetBird's [Reverse Proxy guide](https://docs.netbird.io/manage/reverse-proxy) documents TLS passthrough and the main-listener port behavior; its [Custom Domains guide](https://docs.netbird.io/manage/reverse-proxy/custom-domains) documents the CNAME verification. No Kanidm Quadlet or `server.toml` change is needed for this route.
+Allow only the intended Tailscale clients to reach OPNsense TCP/443 and UDP/TCP 53 on its Tailscale interface. Local clients continue using the firewall's existing DNS override; Tailscale clients will use Caddy after split DNS is configured. Public DNS continues to reach edge01.
 
 If Kanidm already has data under `/srv/quadlet/kanidm`, stop `kanidm.service` and copy the entire directory to `/opt/quadlet/kanidm` before installing this updated Quadlet. Keep its existing database, certificate, and key together; skip `cert-generate` when migrating existing data. Start the service only after the copy is complete and the new mount path is installed.
 

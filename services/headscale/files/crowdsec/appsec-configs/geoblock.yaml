@@ -1,0 +1,7 @@
+name: local/geoblock
+default_remediation: ban
+inband:
+  pre_eval:
+    - filter: GeoIPEnrich(req.RemoteAddr)?.Country.IsoCode in ["CN", "IR", "KP", "RU"]
+      apply:
+        - DropRequest("Forbidden Country")
