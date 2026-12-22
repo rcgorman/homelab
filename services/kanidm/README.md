@@ -12,7 +12,7 @@ echo 'containers:2000000:1048576' | sudo tee -a /etc/subuid
 echo 'containers:2000000:1048576' | sudo tee -a /etc/subgid
 ```
 
-Create `/opt/quadlet/kanidm` and copy `files/server.toml` there. Kanidm requires TLS even when a reverse proxy terminates public HTTPS. Keep the private key and Cloudflare API token out of Git. Kanidm's `cert-generate` creates a five-day evaluation certificate and does not renew it; use the Cloudflare DNS-01 and Let's Encrypt setup below for this host.
+Bootstrap `/opt/quadlet/kanidm` and its certificate before deployment. Kanidm requires TLS even when a reverse proxy terminates public HTTPS. Keep the private key and Cloudflare API token out of Git. Kanidm's `cert-generate` creates a five-day evaluation certificate and does not renew it; use the Cloudflare DNS-01 and Let's Encrypt setup below for this host.
 
 ## Certificate issuance and renewal
 
@@ -28,7 +28,6 @@ sudoedit /etc/letsencrypt/credentials/cloudflare.ini
 sudo chmod 0600 /etc/letsencrypt/credentials/cloudflare.ini
 
 sudo install -d -m 0700 /opt/quadlet/kanidm
-sudo install -m 0644 services/kanidm/files/server.toml /opt/quadlet/kanidm/server.toml
 sudo install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
 sudo install -m 0755 services/kanidm/files/deploy-cert.sh \
   /etc/letsencrypt/renewal-hooks/deploy/kanidm.sh
@@ -60,15 +59,7 @@ systemctl list-timers certbot-renew.timer
 sudo certbot renew --cert-name auth.gormantech.com --dry-run
 ```
 
-Install `quadlets/kanidm.container` as `/etc/containers/systemd/kanidm.container`, reload systemd, and start `kanidm.service`:
-
-```bash
-sudo install -m 0644 services/kanidm/quadlets/kanidm.container /etc/containers/systemd/kanidm.container
-sudo systemctl daemon-reload
-sudo systemctl start kanidm.service
-```
-
-The unit publishes host port 8443 for the `auth.gormantech.com` reverse proxy. In OPNsense, configure **Services → Caddy Web Server → Reverse Proxy**:
+After certificate bootstrap, run the Kanidm playbook from the [root README](../../README.md#kanidm). The unit publishes host port 8443 for the `auth.gormantech.com` reverse proxy. In OPNsense, configure **Services → Caddy Web Server → Reverse Proxy**:
 
 | Section | Field | Value |
 | --- | --- | --- |
@@ -82,7 +73,7 @@ The unit publishes host port 8443 for the `auth.gormantech.com` reverse proxy. I
 | Handlers → Transport | TLS Server Name | `auth.gormantech.com` |
 | Handlers → Transport | TLS Insecure Skip Verify | Off |
 
-Edit the existing `auth.gormantech.com` domain and handler if they still point at Keycloak. If the frontend uses a wildcard domain, use its `auth.gormantech.com` subdomain instead. Leave the handler path empty so all Kanidm routes, including OIDC discovery and callbacks, reach the server. Leave TLS Trust Pool unset for the publicly trusted Let's Encrypt certificate. Start without a custom Host header; Kanidm's configured `origin` is the public URL, and Caddy forwards the original host in `X-Forwarded-Host`. Caddy can obtain its own public frontend certificate or use one already configured on OPNsense; the Kanidm VM certificate is for the HTTPS hop from Caddy to Kanidm. The deploy hook restarts Kanidm after renewal so the `:U` mount adjusts file ownership for the new user namespace.
+Leave the handler path empty so all Kanidm routes, including OIDC discovery and callbacks, reach the server. Leave TLS Trust Pool unset for the publicly trusted Let's Encrypt certificate. Start without a custom Host header; Kanidm's configured `origin` is the public URL, and Caddy forwards the original host in `X-Forwarded-Host`. Caddy can obtain its own public frontend certificate or use one already configured on OPNsense; the Kanidm VM certificate is for the HTTPS hop from Caddy to Kanidm. The deploy hook restarts Kanidm after renewal so the `:U` mount adjusts file ownership for the new user namespace.
 
 From the OPNsense shell, test the upstream before applying the handler:
 
@@ -97,11 +88,11 @@ After applying the handler, test the Caddy route from a local client and load th
 
 ## Public and private routes
 
-Keep the OPNsense Caddy route for local clients through the firewall's DNS override. Split DNS for Tailscale clients is still to be configured. The public `auth.gormantech.com` route on edge01 uses Traefik with CrowdSec and forwards through the `home2oci` WireGuard tunnel to `10.6.13.12:8443`. Traefik verifies Kanidm's certificate with SNI `auth.gormantech.com` and forwards the original Host header. Both proxies use the same hostname so Kanidm's configured origin and OIDC issuer stay consistent.
+Keep the OPNsense Caddy route for local clients through the firewall's DNS override. Headscale currently sends tailnet DNS queries for `auth.gormantech.com` to OPNsense Unbound at `10.6.13.251`; check Unbound's answer for the client before assuming which route it takes. The public `auth.gormantech.com` route on edge01 uses Traefik with CrowdSec and forwards through the `home2oci` WireGuard tunnel to `10.6.13.12:8443`. Traefik verifies Kanidm's certificate with SNI `auth.gormantech.com` and forwards the original Host header. Both proxies use the same hostname so Kanidm's configured origin and OIDC issuer stay consistent.
 
 In Cloudflare DNS, a DNS-only `*` CNAME may point to the DNS-only `headscale.gormantech.com` record. This sends otherwise unmatched public subdomains to edge01, but Traefik serves only configured hostnames. An explicit `auth` record takes precedence over the wildcard: update it to edge01 or remove it when ready to use the wildcard. Keep Cloudflare proxying off so Traefik's TLS-ALPN-01 certificate challenge reaches edge01. OPNsense Caddy uses a Cloudflare DNS challenge or wildcard certificate, so its renewal does not depend on public traffic reaching home.
 
-Before configuring Tailscale split DNS, test Caddy from a Tailscale client using OPNsense's Tailscale IP `100.64.0.2`:
+To check whether a tailnet client can reach OPNsense Caddy directly, test its Tailscale IP `100.64.0.2`:
 
 ```bash
 curl -fsS -o /dev/null -w 'HTTP %{http_code}\n' \
@@ -109,15 +100,7 @@ curl -fsS -o /dev/null -w 'HTTP %{http_code}\n' \
   https://auth.gormantech.com/status
 ```
 
-If the test returns HTTP 200, let OPNsense Unbound listen on the Tailscale interface, configure it to answer `auth.gormantech.com` with `100.64.0.2` for Tailscale clients, and add this Headscale split DNS entry under `dns.nameservers` in `services/headscale/files/config.yaml`:
-
-```yaml
-split:
-  auth.gormantech.com:
-    - 100.64.0.2
-```
-
-Allow only the intended Tailscale clients to reach OPNsense TCP/443 and UDP/TCP 53 on its Tailscale interface. Local clients continue using the firewall's existing DNS override; Tailscale clients will use Caddy after split DNS is configured. Public DNS continues to reach edge01.
+The configured split resolver is `10.6.13.251`, so verify the actual DNS answer and HTTPS path with Tailscale enabled and disabled. Allow intended tailnet clients to reach OPNsense DNS on UDP/TCP 53 and Caddy on TCP/443 as needed. Public DNS continues to reach edge01.
 
 If Kanidm already has data under `/srv/quadlet/kanidm`, stop `kanidm.service` and copy the entire directory to `/opt/quadlet/kanidm` before installing this updated Quadlet. Keep its existing database, certificate, and key together; skip `cert-generate` when migrating existing data. Start the service only after the copy is complete and the new mount path is installed.
 

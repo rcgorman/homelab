@@ -1,0 +1,125 @@
+---
+- name: Deploy Kanidm Quadlet
+  hosts: home-auth01.internal.gormantech.com
+  become: true
+  gather_facts: false
+  vars:
+    kanidm_source: "{{ playbook_dir }}/../../services/kanidm"
+    kanidm_data_dir: /opt/quadlet/kanidm
+    kanidm_quadlet_dir: /etc/containers/systemd
+
+  pre_tasks:
+    - name: Confirm Podman is installed
+      ansible.builtin.command: podman --version
+      check_mode: false
+      changed_when: false
+
+    - name: Check Kanidm data directory
+      ansible.builtin.stat:
+        path: "{{ kanidm_data_dir }}"
+      register: kanidm_data
+
+    - name: Require the bootstrapped Kanidm data directory
+      ansible.builtin.assert:
+        that:
+          - kanidm_data.stat.isdir | default(false)
+        fail_msg: Create /opt/quadlet/kanidm and bootstrap its TLS certificate as documented in services/kanidm/README.md.
+
+    - name: Check Kanidm certificate and key
+      ansible.builtin.stat:
+        path: "{{ kanidm_data_dir }}/{{ item }}"
+      loop:
+        - chain.pem
+        - key.pem
+      register: kanidm_tls_files
+
+    - name: Require the bootstrapped Kanidm certificate and key
+      ansible.builtin.assert:
+        that:
+          - kanidm_tls_files.results | map(attribute='stat.isreg') | select('equalto', true) | list | length == 2
+        fail_msg: Bootstrap the Kanidm TLS certificate before deploying; see services/kanidm/README.md.
+
+    - name: Check Kanidm certificate has at least one day remaining
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - "{{ kanidm_data_dir }}/chain.pem"
+          - -noout
+          - -checkend
+          - "86400"
+      check_mode: false
+      changed_when: false
+
+  tasks:
+    - name: Create Quadlet directory
+      ansible.builtin.file:
+        path: "{{ kanidm_quadlet_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Create Certbot deploy hook directory
+      ansible.builtin.file:
+        path: /etc/letsencrypt/renewal-hooks/deploy
+        state: directory
+        mode: "0755"
+
+    - name: Install Kanidm certificate deploy hook
+      ansible.builtin.copy:
+        src: "{{ kanidm_source }}/files/deploy-cert.sh"
+        dest: /etc/letsencrypt/renewal-hooks/deploy/kanidm.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install Kanidm configuration
+      ansible.builtin.copy:
+        src: "{{ kanidm_source }}/files/server.toml"
+        dest: "{{ kanidm_data_dir }}/server.toml"
+        mode: "0644"
+      notify: Restart Kanidm
+
+    - name: Install Kanidm Quadlet
+      ansible.builtin.copy:
+        src: "{{ kanidm_source }}/quadlets/kanidm.container"
+        dest: "{{ kanidm_quadlet_dir }}/kanidm.container"
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart Kanidm
+
+    - name: Apply changed Kanidm files
+      ansible.builtin.meta: flush_handlers
+
+    - name: Start Kanidm service
+      ansible.builtin.systemd_service:
+        name: kanidm.service
+        enabled: true
+        state: started
+      when: not ansible_check_mode
+
+    - name: Check Kanidm status
+      ansible.builtin.uri:
+        url: https://127.0.0.1:8443/status
+        validate_certs: false
+        status_code: 200
+      register: kanidm_health
+      until: kanidm_health.status == 200
+      retries: 12
+      delay: 5
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: not ansible_check_mode
+
+    - name: Restart Kanidm
+      ansible.builtin.systemd_service:
+        name: kanidm.service
+        state: restarted
+      when: not ansible_check_mode

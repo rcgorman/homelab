@@ -1,6 +1,6 @@
 # edge01 to home WireGuard tunnel
 
-This tunnel lets the VPS reach Kanidm at `10.6.13.12:8443` through OPNsense. It does not advertise a home subnet to edge01. Traefik on edge01 serves public `auth.gormantech.com` through this tunnel. OPNsense Caddy serves local clients through the firewall's DNS override; split DNS for Tailscale clients is planned.
+This tunnel lets the VPS reach Kanidm at `10.6.13.12:8443` through OPNsense. It does not advertise a home subnet to edge01. Traefik on edge01 serves public `auth.gormantech.com` through this tunnel. OPNsense Caddy serves local clients through the firewall's DNS override. The [root README](../../README.md#wireguard-tunnel-to-home-kanidm) has the playbook commands.
 
 | Side | Tunnel address | Peer allowed IPs |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ Confirm that `10.255.251.0/30` does not overlap any existing route or WireGuard 
 ## OPNsense
 
 1. Under **VPN → WireGuard → Instances**, create an enabled instance named `home2oci`, with listen port `51821` (or another unused local UDP port) and tunnel address `10.255.251.2/30`. Let OPNsense generate its key pair. Copy only its **public** key into Ansible Vault as `vault_home2oci_wireguard_public_key`.
-2. Run `ansible/playbooks/deploy-home-wireguard.yml` yourself. It installs `wireguard-tools`, generates the edge01 key pair on edge01, opens UDP/51820 in its `public` firewalld zone, and starts `wg-quick@home2oci`. It does not change Traefik or Kanidm. Allow inbound UDP/51820 in the OCI VCN security list or network security group as well; the host firewall rule alone is insufficient.
+2. Run the edge01 WireGuard playbook linked above. It installs `wireguard-tools`, generates the edge01 key pair, opens UDP/51820 in its `public` firewalld zone, and starts `wg-quick@home2oci`. Allow inbound UDP/51820 in the OCI VCN security list or network security group as well; the host firewall rule alone is insufficient.
 3. Read edge01's public key with `sudo cat /etc/wireguard/home2oci.pub`. In OPNsense, create a WireGuard peer with that public key, endpoint set to edge01's **public IP or stable DNS name** and port `51820`, allowed IPs `10.255.251.1/32`, and keepalive `25` seconds. Attach it to the new instance. Do not add `0.0.0.0/0` or a home LAN subnet to either peer.
 4. Enable WireGuard, assign its device under **Interfaces → Assignments**, and enable that interface with IPv4 and IPv6 configuration type set to `None` (the WireGuard instance supplies the tunnel address). Give it a distinct name such as `WG_HOME2OCI`.
 5. On **Firewall → Rules → WG_HOME2OCI**, add one pass rule: IPv4 TCP, source `10.255.251.1/32`, destination `10.6.13.12/32`, destination port `8443`. Leave every other tunnel destination blocked by the interface's default deny. Do not add an `any` pass rule on the WireGuard group or assigned interface.
