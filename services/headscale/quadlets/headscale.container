@@ -5,7 +5,7 @@ After=traefik.service
 
 [Container]
 ContainerName=headscale
-Image=docker.io/headscale/headscale:0.29.8
+Image=docker.io/headscale/headscale:v0.29.9
 UserNS=auto
 ReadOnly=true
 Tmpfs=/var/run/headscale
