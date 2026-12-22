@@ -3,3 +3,4 @@ Description=Headscale network
 
 [Network]
 NetworkName=headscale
+Subnet=10.89.0.0/24

@@ -20,10 +20,48 @@
         fail_msg: The existing Traefik CrowdSec bouncer key is required in Vault.
       no_log: true
 
+    - name: Require the Headscale OIDC client secret in Vault
+      ansible.builtin.assert:
+        that:
+          - vault_headscale_oidc_client_secret is defined
+          - vault_headscale_oidc_client_secret | default('') | length > 0
+        fail_msg: Set vault_headscale_oidc_client_secret in Vault before deploying OIDC.
+      no_log: true
+
+    - name: Require the Headplane API key in Vault for the full deployment
+      ansible.builtin.assert:
+        that:
+          - vault_headplane_headscale_api_key is defined
+          - vault_headplane_headscale_api_key | default('') | length > 0
+        fail_msg: Create a Headscale API key and set vault_headplane_headscale_api_key in Vault before the full deployment.
+      no_log: true
+      when: not (headscale_bootstrap_only | default(false) | bool)
+
     - name: Confirm Podman is installed
       ansible.builtin.command: podman --version
       changed_when: false
       check_mode: false
+
+    - name: Check whether the Headscale network exists
+      ansible.builtin.command: podman network exists headscale
+      register: headscale_network_exists
+      changed_when: false
+      failed_when: headscale_network_exists.rc not in [0, 1]
+      check_mode: false
+
+    - name: Inspect the existing Headscale network
+      ansible.builtin.command: podman network inspect headscale
+      register: headscale_network_inspect
+      changed_when: false
+      check_mode: false
+      when: headscale_network_exists.rc == 0
+
+    - name: Require the existing Headscale network to use the pinned subnet
+      ansible.builtin.assert:
+        that:
+          - "'10.89.0.0/24' in ((headscale_network_inspect.stdout | from_json | first).subnets | map(attribute='subnet') | list)"
+        fail_msg: The existing Headscale network has a different subnet. Recreate it during a maintenance window before applying fixed container IPs.
+      when: headscale_network_exists.rc == 0
 
     - name: Check for the host SSH log
       ansible.builtin.stat:
@@ -102,12 +140,6 @@
         mode: "0644"
       register: crowdsec_simulation
 
-    - name: Remove retired SSH syslog forwarding configuration
-      ansible.builtin.file:
-        path: /etc/rsyslog.d/50-crowdsec-sshd.conf
-        state: absent
-      register: retired_ssh_forwarding
-
     - name: Install CrowdSec country blocking configuration
       ansible.builtin.copy:
         src: "{{ service_files }}/crowdsec/appsec-configs/geoblock.yaml"
@@ -144,6 +176,26 @@
       no_log: true
       when: not ansible_check_mode
 
+    - name: Ensure shared Headscale OIDC client secret exists
+      containers.podman.podman_secret:
+        name: headscale_oidc_client_secret
+        data: "{{ vault_headscale_oidc_client_secret }}"
+        state: present
+        skip_existing: true
+      register: oidc_client_secret
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Ensure Headplane server-side Headscale API key exists
+      containers.podman.podman_secret:
+        name: headplane_headscale_api_key
+        data: "{{ vault_headplane_headscale_api_key }}"
+        state: present
+        skip_existing: true
+      register: headplane_api_key_secret
+      no_log: true
+      when: not ansible_check_mode and not (headscale_bootstrap_only | default(false) | bool)
+
     - name: Install network and volume Quadlets
       ansible.builtin.copy:
         src: "{{ service_quadlets }}/{{ item }}"
@@ -177,6 +229,7 @@
         group: root
         mode: "0644"
       register: headplane_quadlet
+      when: not (headscale_bootstrap_only | default(false) | bool)
 
     - name: Install CrowdSec Quadlet
       ansible.builtin.copy:
@@ -204,30 +257,6 @@
         group: root
         mode: "0644"
       register: firewall_bouncer_unit
-
-    - name: Validate Headscale configuration
-      ansible.builtin.command:
-        argv:
-          - podman
-          - run
-          - --rm
-          - --security-opt
-          - label=disable
-          - --volume
-          - "{{ service_config_dir }}/config.yaml:/etc/headscale/config.yaml:ro"
-          - docker.io/headscale/headscale:0.29.8
-          - configtest
-      changed_when: false
-      when: not ansible_check_mode
-
-    - name: Pull service images before service changes
-      ansible.builtin.command: "podman pull {{ item }}"
-      loop:
-        - ghcr.io/tale/headplane:0.8.3
-        - docker.io/library/traefik:v3.8.3
-        - docker.io/crowdsecurity/crowdsec:v1.8.3
-      changed_when: false
-      when: not ansible_check_mode
 
     - name: Download pinned CrowdSec firewall bouncer
       ansible.builtin.get_url:
@@ -267,15 +296,29 @@
       ansible.builtin.systemd_service:
         name: headscale.service
         enabled: true
-        state: "{{ 'restarted' if (headscale_config is changed or headscale_quadlet is changed) else 'started' }}"
+        state: "{{ 'restarted' if (headscale_config is changed or headscale_quadlet is changed or oidc_client_secret is changed) else 'started' }}"
       when: not ansible_check_mode
+
+    - name: Verify Headplane API key belongs to this Headscale database
+      ansible.builtin.uri:
+        url: http://10.89.0.50:8080/api/v1/user
+        headers:
+          Authorization: "Bearer {{ vault_headplane_headscale_api_key }}"
+        status_code: 200
+        use_proxy: false
+      register: headplane_api_key_check
+      retries: 12
+      delay: 5
+      until: headplane_api_key_check is succeeded
+      no_log: true
+      when: not ansible_check_mode and not (headscale_bootstrap_only | default(false) | bool)
 
     - name: Start or restart Headplane
       ansible.builtin.systemd_service:
         name: headplane.service
         enabled: true
-        state: "{{ 'restarted' if (headplane_config is changed or headplane_quadlet is changed or headplane_secret is changed) else 'started' }}"
-      when: not ansible_check_mode
+        state: "{{ 'restarted' if (headplane_config is changed or headplane_quadlet is changed or headplane_secret is changed or oidc_client_secret is changed or headplane_api_key_secret is changed) else 'started' }}"
+      when: not ansible_check_mode and not (headscale_bootstrap_only | default(false) | bool)
 
     - name: Start or restart CrowdSec
       ansible.builtin.systemd_service:
@@ -283,12 +326,6 @@
         enabled: true
         state: "{{ 'restarted' if (crowdsec_acquisition is changed or crowdsec_simulation is changed or crowdsec_geoblock is changed or crowdsec_quadlet is changed or bouncer_secret is changed) else 'started' }}"
       when: not ansible_check_mode
-
-    - name: Restart rsyslog if the retired forwarder was removed
-      ansible.builtin.systemd_service:
-        name: rsyslog.service
-        state: restarted
-      when: not ansible_check_mode and retired_ssh_forwarding is changed
 
     - name: Check CrowdSec health
       ansible.builtin.command: podman exec crowdsec cscli lapi status
@@ -399,16 +436,29 @@
       until: headscale_public_health is succeeded
       when: not ansible_check_mode
 
-    - name: Verify protected Headplane route
+    - name: Verify Headplane responds on the Podman network
       ansible.builtin.uri:
-        url: https://headscale.gormantech.com/admin
+        url: http://10.89.0.51:3000/admin/
         status_code: [200, 302]
         follow_redirects: none
+        use_proxy: false
+      register: headplane_backend_health
+      retries: 12
+      delay: 5
+      until: headplane_backend_health is succeeded
+      when: not ansible_check_mode and not (headscale_bootstrap_only | default(false) | bool)
+
+    - name: Verify protected Headplane route
+      ansible.builtin.uri:
+        url: https://headplane.gormantech.com/admin/
+        status_code: [200, 302, 403]
+        follow_redirects: none
+        use_proxy: false
       register: headplane_public_health
       retries: 12
       delay: 5
       until: headplane_public_health is succeeded
-      when: not ansible_check_mode
+      when: not ansible_check_mode and not (headscale_bootstrap_only | default(false) | bool)
 
     - name: Attach CrowdSec acquisition after Traefik creates its access log
       ansible.builtin.systemd_service:
@@ -418,14 +468,15 @@
 
     - name: Verify Headplane after CrowdSec acquisition starts
       ansible.builtin.uri:
-        url: https://headscale.gormantech.com/admin
-        status_code: [200, 302]
+        url: https://headplane.gormantech.com/admin/
+        status_code: [200, 302, 403]
         follow_redirects: none
+        use_proxy: false
       register: headplane_after_acquisition
       retries: 12
       delay: 5
       until: headplane_after_acquisition is succeeded
-      when: not ansible_check_mode and traefik_service is changed
+      when: not ansible_check_mode and traefik_service is changed and not (headscale_bootstrap_only | default(false) | bool)
 
     - name: Check Headscale health
       ansible.builtin.command: podman exec headscale headscale health

@@ -1,7 +1,7 @@
 server:
   host: 0.0.0.0
   port: 3000
-  base_url: https://headscale.gormantech.com
+  base_url: https://headplane.gormantech.com
   cookie_secret_path: /run/secrets/headplane_cookie_secret
   cookie_secure: true
   data_path: /var/lib/headplane
@@ -9,3 +9,18 @@ server:
 headscale:
   url: http://headscale:8080
   public_url: https://headscale.gormantech.com
+  config_path: /etc/headscale/config.yaml
+  api_key_path: /run/secrets/headplane_headscale_api_key
+
+integration:
+  agent:
+    enabled: true
+
+oidc:
+  issuer: https://auth.gormantech.com/oauth2/openid/headscale
+  client_id: headscale
+  client_secret_path: /run/secrets/headscale_oidc_client_secret
+  token_endpoint_auth_method: client_secret_basic
+  use_pkce: true
+  scope: "openid email profile groups"
+  default_role: member

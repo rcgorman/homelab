@@ -11,11 +11,12 @@ http:
       service: kanidm
 
     headplane:
-      rule: Host(`headscale.gormantech.com`) && (Path(`/admin`) || PathPrefix(`/admin/`))
+      rule: Host(`headplane.gormantech.com`)
       entryPoints:
         - websecure
       middlewares:
         - crowdsec
+        - headplane-private
       tls:
         certResolver: letsencrypt
       service: headplane
@@ -33,6 +34,11 @@ http:
       priority: 1
 
   middlewares:
+    headplane-private:
+      ipAllowList:
+        sourceRange:
+          - 100.64.0.0/10
+
     crowdsec:
       plugin:
         bouncer:

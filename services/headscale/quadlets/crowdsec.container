@@ -8,6 +8,7 @@ Notify=healthy
 UserNS=auto
 SecurityLabelType=container_logreader_t
 Network=headscale.network
+IP=10.89.0.52
 PublishPort=127.0.0.1:8080:8080/tcp
 Environment="COLLECTIONS=crowdsecurity/traefik crowdsecurity/appsec-virtual-patching crowdsecurity/appsec-generic-rules crowdsecurity/http-dos crowdsecurity/sshd"
 Secret=crowdsec_bouncer_api_key,type=mount,target=bouncer_key_traefik

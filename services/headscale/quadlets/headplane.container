@@ -8,11 +8,16 @@ ContainerName=headplane
 Image=ghcr.io/tale/headplane:0.8.3
 UserNS=auto
 Network=headscale.network
+IP=10.89.0.51
 Volume=headplane-data.volume:/var/lib/headplane:idmap
 Volume=/opt/quadlet/headscale/headplane-config.yaml:/etc/headplane/config.yaml:ro,Z
+Volume=/opt/quadlet/headscale/config.yaml:/etc/headscale/config.yaml:ro,z
 Secret=headplane_cookie_secret,type=mount,target=/run/secrets/headplane_cookie_secret
+Secret=headscale_oidc_client_secret,type=mount,target=/run/secrets/headscale_oidc_client_secret
+Secret=headplane_headscale_api_key,type=mount,target=/run/secrets/headplane_headscale_api_key
 
 [Service]
+TimeoutStartSec=5min
 Restart=always
 RestartSec=10s
 

@@ -1,13 +1,14 @@
 [Unit]
 Description=Traefik
-Wants=headscale.service headplane.service crowdsec.service
-After=headscale.service headplane.service crowdsec.service
+Wants=crowdsec.service
+After=crowdsec.service
 
 [Container]
 ContainerName=traefik
 Image=docker.io/library/traefik:v3.8.3
 UserNS=auto
 Network=headscale.network
+IP=10.89.0.53
 PublishPort=443:443
 Volume=traefik-letsencrypt.volume:/letsencrypt:idmap
 Volume=/opt/quadlet/headscale/traefik-dynamic.yaml:/etc/traefik/dynamic.yaml:ro,Z
@@ -31,6 +32,7 @@ Environment=TRAEFIK_EXPERIMENTAL_PLUGINS_BOUNCER_VERSION=v1.8.1
 Secret=crowdsec_bouncer_api_key,type=mount,target=/run/secrets/crowdsec_bouncer_api_key
 
 [Service]
+TimeoutStartSec=5min
 Restart=always
 RestartSec=10s
 

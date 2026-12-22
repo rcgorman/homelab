@@ -1,5 +1,7 @@
 [Unit]
 Description=Headscale coordination and DERP server
+Wants=traefik.service
+After=traefik.service
 
 [Container]
 ContainerName=headscale
@@ -8,12 +10,15 @@ UserNS=auto
 ReadOnly=true
 Tmpfs=/var/run/headscale
 Network=headscale.network
+IP=10.89.0.50
 PublishPort=3478:3478/udp
 Volume=headscale-data.volume:/var/lib/headscale:idmap
-Volume=/opt/quadlet/headscale/config.yaml:/etc/headscale/config.yaml:ro,Z
+Volume=/opt/quadlet/headscale/config.yaml:/etc/headscale/config.yaml:ro,z
+Secret=headscale_oidc_client_secret,type=mount,target=/run/secrets/headscale_oidc_client_secret
 Exec=serve
 
 [Service]
+TimeoutStartSec=5min
 Restart=always
 RestartSec=10s
 

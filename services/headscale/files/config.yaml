@@ -43,12 +43,36 @@ dns:
   override_local_dns: false
   nameservers:
     global: []
-    split: {}
+    split:
+      auth.gormantech.com:
+        - 10.6.13.251
+      photos.gormantech.com:
+        - 10.6.13.251
+      cloud.gormantech.com:
+        - 10.6.13.251
+      collabora.gormantech.com:
+        - 10.6.13.251
   search_domains: []
-  extra_records: []
+  extra_records:
+    - name: headplane.gormantech.com
+      type: A
+      value: 100.64.0.6
 
 unix_socket: /var/run/headscale/headscale.sock
 unix_socket_permission: "0770"
+
+oidc:
+  # Keep coordination available if Kanidm is down; restart after recovery to initialize OIDC.
+  only_start_if_oidc_is_available: false
+  issuer: https://auth.gormantech.com/oauth2/openid/headscale
+  client_id: headscale
+  client_secret_path: /run/secrets/headscale_oidc_client_secret
+  scope: [openid, profile, email, groups]
+  allowed_groups:
+    - headscale_users@auth.gormantech.com
+  pkce:
+    enabled: true
+    method: S256
 
 logtail:
   enabled: false
