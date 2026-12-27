@@ -5,7 +5,7 @@ After=headscale.service
 
 [Container]
 ContainerName=headplane
-Image=ghcr.io/tale/headplane:0.8.3
+Image=ghcr.io/tale/headplane:0.8.4
 UserNS=auto
 Network=headscale.network
 IP=10.89.0.51
